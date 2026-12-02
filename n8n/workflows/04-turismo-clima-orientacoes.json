@@ -1,0 +1,223 @@
+{
+  "name": "Guia Turista · 04 Clima → Orientações (Open-Meteo + Gemini)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Orientações de viagem pelo clima\nPOST em **turismo-clima-orientacoes** com `{ cidade, lat, lon, dias, idioma }`.\n\n1. Open-Meteo devolve a previsão diária.\n2. O nó Code avalia chuva e temperatura (chuva ≥ 60 %, calor ≥ 35 °C, frio ≤ 12 °C).\n3. O Gemini escreve as orientações no idioma pedido.\n4. Se o Gemini falhar, a resposta usa as regras locais (degradação graciosa).",
+        "height": 300,
+        "width": 420
+      },
+      "id": "8b13bcf7-964f-55a9-9341-0d174cbdf330",
+      "name": "Sobre",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "turismo-clima-orientacoes",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "86255f9d-cafd-5143-81ee-6194dde030b4",
+      "name": "Webhook turismo-clima-orientacoes",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtWebhookSecret01",
+          "name": "Guia Turista · Segredo Webhook"
+        }
+      },
+      "webhookId": "d329350f-6a83-556a-8a73-a0088c0b90e9"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(({ json }) => {\n  const corpo = json.body ?? json;\n  const d = corpo.data ?? corpo;\n  const lat = Number(d.lat), lon = Number(d.lon);\n  if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error('lat/lon obrigatórios');\n  return {\n    json: {\n      cidade: String(d.cidade ?? 'destino'),\n      lat, lon,\n      dias: Math.min(Math.max(Number(d.dias) || 3, 1), 7),\n      idioma: String(d.idioma ?? 'pt-BR'),\n      request_id: corpo.request_id ?? null,\n    },\n  };\n});"
+      },
+      "id": "47ebadaa-343d-5c97-ac4f-d3700cdd435a",
+      "name": "Validar entrada",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "latitude",
+              "value": "={{ $json.lat }}"
+            },
+            {
+              "name": "longitude",
+              "value": "={{ $json.lon }}"
+            },
+            {
+              "name": "daily",
+              "value": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum,weather_code"
+            },
+            {
+              "name": "forecast_days",
+              "value": "={{ $json.dias }}"
+            },
+            {
+              "name": "timezone",
+              "value": "America/Sao_Paulo"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "f209387d-61d7-54ca-a094-209b157e7dd4",
+      "name": "Open-Meteo · previsão",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const entrada = $('Validar entrada').first().json;\nconst d = $input.first().json.daily ?? {};\nconst dias = (d.time ?? []).map((data, i) => {\n  const max = d.temperature_2m_max?.[i], min = d.temperature_2m_min?.[i];\n  const chuvaPct = d.precipitation_probability_max?.[i] ?? 0, chuvaMm = d.precipitation_sum?.[i] ?? 0;\n  const alertas = [];\n  if (chuvaPct >= 60 || chuvaMm >= 10) alertas.push('chuva_forte');\n  else if (chuvaPct >= 30) alertas.push('chuva_possivel');\n  if (max >= 35) alertas.push('calor_extremo');\n  else if (max >= 32) alertas.push('calor');\n  if (min <= 12) alertas.push('frio');\n  return { data, max, min, chuva_pct: chuvaPct, chuva_mm: chuvaMm, alertas };\n});\nconst todos = [...new Set(dias.flatMap((x) => x.alertas))];\nconst regras = {\n  chuva_forte: 'Leve capa de chuva e prefira atrativos cobertos (museus, mercados, igrejas) nos dias mais chuvosos.',\n  chuva_possivel: 'Tenha um guarda-chuva à mão e deixe trilhas para o período da manhã.',\n  calor_extremo: 'Evite exposição ao sol entre 10h e 16h, use protetor solar FPS 50 e beba água a cada hora.',\n  calor: 'Use roupas leves, chapéu e protetor solar; hidrate-se com frequência.',\n  frio: 'Leve um agasalho para o início da manhã e a noite.',\n};\nconst padrao = todos.length ? todos.map((a) => regras[a]) : ['Clima favorável: aproveite os passeios ao ar livre e mantenha a hidratação.'];\nreturn [{ json: { ...entrada, previsao: dias, alertas: todos, orientacoes_padrao: padrao } }];"
+      },
+      "id": "b2c786c2-cba2-57a9-a07f-721ec7750735",
+      "name": "Avaliar chuva e temperatura",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  systemInstruction: { parts: [{ text: 'You are a travel safety assistant for trips in Brazil. Answer in ' + $json.idioma + ', plain text, at most 5 short bullet lines starting with \"- \". Keep Brazilian place names in Portuguese.' }] },\n  contents: [{ role: 'user', parts: [{ text: 'City: ' + $json.cidade + '. Daily forecast: ' + JSON.stringify($json.previsao) + '. Detected alerts: ' + ($json.alertas.join(', ') || 'none') + '. Give practical guidance for tourists (clothing, best time for outdoor visits, what to avoid).' }] }],\n  generationConfig: { temperature: 0.4, maxOutputTokens: 300 },\n}) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "af37a6a3-a183-552f-8ca3-c0e9802949ee",
+      "name": "Gemini · orientações",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtGeminiApi00001",
+          "name": "Guia Turista · Gemini"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Avaliar chuva e temperatura').first().json;\nconst r = $input.first().json;\nconst texto = r.candidates?.[0]?.content?.parts?.map((p) => p.text).join('').trim();\nconst orientacoes = texto\n  ? texto.split('\\n').map((l) => l.replace(/^[-*•]\\s*/, '').trim()).filter(Boolean)\n  : base.orientacoes_padrao;\nreturn [{\n  json: {\n    cidade: base.cidade,\n    idioma: base.idioma,\n    alertas: base.alertas,\n    previsao: base.previsao,\n    orientacoes,\n    fonte_orientacoes: texto ? 'gemini' : 'regras_locais',\n    request_id: base.request_id,\n  },\n}];"
+      },
+      "id": "a68256b8-2fbb-50e4-b356-b093aaaa008c",
+      "name": "Montar resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1340,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook turismo-clima-orientacoes": {
+      "main": [
+        [
+          {
+            "node": "Validar entrada",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar entrada": {
+      "main": [
+        [
+          {
+            "node": "Open-Meteo · previsão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open-Meteo · previsão": {
+      "main": [
+        [
+          {
+            "node": "Avaliar chuva e temperatura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avaliar chuva e temperatura": {
+      "main": [
+        [
+          {
+            "node": "Gemini · orientações",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini · orientações": {
+      "main": [
+        [
+          {
+            "node": "Montar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "America/Fortaleza"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "id": "5217606e7fc350"
+}

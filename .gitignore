@@ -47,3 +47,6 @@ dist-ssr
 !.vscode/
 !.vscode/settings.json
 !.vscode/extensions.json
+
+# Credenciais reais do n8n (use n8n/credenciais.exemplo.json como modelo)
+n8n/credenciais.json

@@ -1,0 +1,141 @@
+{
+  "name": "Guia Turista · 01 DLQ → Alerta Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Alerta de incidentes da DLQ\nO FastAPI publica `turismo.incidente.criado` no webhook **turismo-dlq** (BackgroundTasks) sempre que uma falha vai para a Dead Letter Queue.\n\n1. Webhook valida o cabeçalho `X-N8N-Webhook-Secret` (credencial *Header Auth*).\n2. Formata o alerta em MarkdownV2 com UUID de rastreio e stack trace.\n3. Envia para o grupo da equipe técnica.\n\nConfigure o Chat ID no nó **Configuração**.",
+        "height": 300,
+        "width": 420
+      },
+      "id": "96500fd0-aa98-5492-be5c-6050ba34aed5",
+      "name": "Sobre",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "turismo-dlq",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "e30bfd48-de11-5518-bb16-3ec59da52c92",
+      "name": "Webhook turismo-dlq",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtWebhookSecret01",
+          "name": "Guia Turista · Segredo Webhook"
+        }
+      },
+      "webhookId": "3d059237-32d2-514d-9e23-9112d62efe97"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edite aqui: Chat ID do grupo/canal da equipe técnica no Telegram.\nconst TELEGRAM_CHAT_ID_SUPORTE = '-1001234567890';\nreturn $input.all().map((item) => ({ json: { ...item.json, telegram_chat_id: TELEGRAM_CHAT_ID_SUPORTE } }));"
+      },
+      "id": "823f932e-317b-519e-b91a-e559c4142438",
+      "name": "Configuração",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const md = (v) => String(v ?? '').replace(/[_*\\[\\]()~`>#+\\-=|{}.!\\\\]/g, (c) => '\\\\' + c);\nconst bloco = (v) => String(v ?? '').replace(/[`\\\\]/g, (c) => '\\\\' + c);\n\nreturn $input.all().map(({ json }) => {\n  const evento = json.body ?? json;\n  const d = evento.data ?? {};\n  const stack = String(d.stack_trace ?? '').slice(-2500);\n  const ocorrido = evento.occurred_at\n    ? new Date(evento.occurred_at).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })\n    : '—';\n  const linhas = [\n    '🚨 *Incidente na DLQ · Guia do Turista*',\n    '',\n    `*Tipo:* ${md(d.event_type)}`,\n    `*Status:* ${md(d.status)}`,\n    `*Incidente:* \\`${bloco(d.incidente_id)}\\``,\n    `*Rastreio ${md('(request_id)')}:* \\`${bloco(evento.request_id)}\\``,\n    `*Ocorrido em:* ${md(ocorrido)}`,\n    '',\n    `*Erro:* ${md(String(d.error ?? '').slice(0, 500))}`,\n    '',\n    '*Stack trace:*',\n    '```',\n    bloco(stack || 'sem stack trace'),\n    '```',\n  ];\n  return { json: { chat_id: json.telegram_chat_id, texto: linhas.join('\\n'), request_id: evento.request_id } };\n});"
+      },
+      "id": "f6409b62-e970-544f-84c0-20f749b1c8d3",
+      "name": "Formatar alerta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "MarkdownV2"
+        }
+      },
+      "id": "c8f7f998-13d9-5093-b876-ae5b4c8ab745",
+      "name": "Telegram · alerta equipe",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        900,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "gtTelegramBot001",
+          "name": "Guia Turista · Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook turismo-dlq": {
+      "main": [
+        [
+          {
+            "node": "Configuração",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configuração": {
+      "main": [
+        [
+          {
+            "node": "Formatar alerta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar alerta": {
+      "main": [
+        [
+          {
+            "node": "Telegram · alerta equipe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "America/Fortaleza"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "id": "034cce089abc54"
+}
