@@ -8,7 +8,7 @@ import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.config import carregar_estados
 
@@ -173,9 +173,31 @@ class VisitaUpdate(_Estrito):
     visitado: bool
 
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
 class CompartilharRequest(_Estrito):
+    """Corpo de POST /api/v1/roteiros/{roteiro_id}/compartilhar (despacho via n8n)."""
+
     canal: Literal["whatsapp", "email"] = "whatsapp"
-    destinatario: Annotated[str, Field(max_length=120)] | None = None
+    destinatario: Annotated[str, Field(min_length=5, max_length=120)]
+    nome_destinatario: Annotated[str, Field(max_length=80)] | None = None
+
+    @model_validator(mode="after")
+    def validar_destinatario(self) -> "CompartilharRequest":
+        """E-mail precisa ter formato válido; WhatsApp vira só dígitos com DDI (55 por padrão)."""
+        if self.canal == "email":
+            if not _EMAIL_RE.match(self.destinatario):
+                raise ValueError("Informe um e-mail válido.")
+            self.destinatario = self.destinatario.lower()
+            return self
+        digitos = re.sub(r"\D", "", self.destinatario)
+        if len(digitos) in (10, 11):
+            digitos = "55" + digitos
+        if not 12 <= len(digitos) <= 15:
+            raise ValueError("Informe um número de WhatsApp com DDD (ex.: 86 99999-0000).")
+        self.destinatario = digitos
+        return self
 
 
 class GpxRequest(_Estrito):
