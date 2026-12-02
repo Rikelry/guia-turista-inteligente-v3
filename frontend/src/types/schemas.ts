@@ -255,41 +255,21 @@ export interface ReadyzResponse {
   sessoes_ativas: Record<string, number>;
 }
 
-export interface CircuitBreakerStatus {
-  nome: string;
-  estado: "fechado" | "aberto" | "meio_aberto";
-  falhas_consecutivas: number;
-  ultimo_erro?: string | null;
-}
-
-export interface TelemetriaBackend {
-  uptime_segundos: number;
-  requisicoes_total: number;
-  latencia_media_ms: number | null;
-  latencia_recente_ms: number | null;
-  latencia_p95_ms: number | null;
-  conexoes_ativas: number;
-  roteiros_gerados: number;
-  total_roteiros_salvos: number;
-  provedores_ativos: number;
-  provedores_total: number;
-  circuit_breakers: CircuitBreakerStatus[];
-  sessoes_ativas: Record<string, number>;
-}
-
-export interface TelemetriaUltimaChamada {
-  requestId: string | null;
-  serverProcessTimeMs: number | null;
-  clientTotalTimeMs: number;
-  origemLabel: string;
-  destinoLabel: string;
-  provedores: Record<string, ProvedorTelemetria>;
-  registradoEm: string;
-}
-
 export interface CompartilharResponse {
   status: string;
-  link_whatsapp: string;
+  canal: "whatsapp" | "email";
+  protocolo: string;
+}
+
+export interface ChatMensagem {
+  papel: "usuario" | "assistente";
+  texto: string;
+}
+
+export interface ChatResponse {
+  resposta: string;
+  idioma: string;
+  fallback: boolean;
 }
 
 export interface FormValidationResult {

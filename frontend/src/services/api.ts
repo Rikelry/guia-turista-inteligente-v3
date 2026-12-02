@@ -1,5 +1,8 @@
-import { API_BASE_URL, SUPPORT_API_KEY } from "../config.ts";
+import { API_BASE_URL } from "../config.ts";
+import { cabecalhoAcceptLanguage } from "./idioma.ts";
 import type {
+  ChatMensagem,
+  ChatResponse,
   CompartilharResponse,
   CustosInfo,
   CustosRequest,
@@ -11,7 +14,6 @@ import type {
   ReadyzResponse,
   RoteiroRequest,
   RoteiroResponse,
-  TelemetriaBackend,
 } from "../types/schemas.ts";
 
 export class ApiError extends Error {
@@ -67,21 +69,15 @@ async function extrairMensagemErro(response: Response): Promise<string> {
   return `Erro na requisição (HTTP ${response.status}).`;
 }
 
-function montarHeaders(options?: {
-  userId?: string | null;
-  contentType?: string;
-  includeSupportKey?: boolean;
-}): Headers {
+function montarHeaders(options?: { userId?: string | null; contentType?: string }): Headers {
   const headers = new Headers();
   headers.set("X-Request-ID", gerarRequestId());
+  headers.set("Accept-Language", cabecalhoAcceptLanguage());
   if (options?.contentType) {
     headers.set("Content-Type", options.contentType);
   }
   if (options?.userId) {
     headers.set("X-User-Id", options.userId);
-  }
-  if (options?.includeSupportKey && SUPPORT_API_KEY) {
-    headers.set("X-Support-Key", SUPPORT_API_KEY);
   }
   return headers;
 }
@@ -89,13 +85,12 @@ function montarHeaders(options?: {
 async function fetchComTelemetria<T>(
   path: string,
   init: RequestInit,
-  options?: { userId?: string | null; includeSupportKey?: boolean },
+  options?: { userId?: string | null },
 ): Promise<ApiResultWithTelemetry<T>> {
   const inicio = performance.now();
   const headers = montarHeaders({
     userId: options?.userId ?? null,
     ...(init.body !== undefined ? { contentType: "application/json" } : {}),
-    ...(options?.includeSupportKey ? { includeSupportKey: true } : {}),
   });
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -314,10 +309,15 @@ export async function marcarVisitaApi(
 export async function compartilharRoteiroApi(
   roteiroId: string,
   canal: "whatsapp" | "email",
+  destinatario: string,
   userId: string,
-  destinatario?: string,
+  nomeDestinatario?: string,
 ): Promise<CompartilharResponse> {
-  const body = destinatario ? { canal, destinatario } : { canal };
+  const body = {
+    canal,
+    destinatario,
+    ...(nomeDestinatario ? { nome_destinatario: nomeDestinatario } : {}),
+  };
   const res = await fetchComTelemetria<CompartilharResponse>(
     `/api/v1/roteiros/${encodeURIComponent(roteiroId)}/compartilhar`,
     {
@@ -329,26 +329,22 @@ export async function compartilharRoteiroApi(
   return res.data;
 }
 
-export async function exportarGpxApi(
-  roteiroId: string,
+export async function enviarMensagemChatApi(
+  mensagens: ChatMensagem[],
   userId: string,
-): Promise<{ blob: Blob; filename: string }> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/roteiros/exportar/gpx`, {
-    method: "POST",
-    headers: montarHeaders({ userId, contentType: "application/json" }),
-    body: JSON.stringify({ roteiro_id: roteiroId }),
-  });
-
-  if (!response.ok) {
-    const msg = await extrairMensagemErro(response);
-    throw new ApiError(msg, response.status, response.headers.get("X-Request-ID"));
-  }
-
-  const disposition = response.headers.get("Content-Disposition") ?? "";
-  const match = /filename="?([^"]+)"?/i.exec(disposition);
-  const filename = match?.[1] ?? `roteiro-${roteiroId.slice(0, 8)}.gpx`;
-  const blob = await response.blob();
-  return { blob, filename };
+  contexto?: { destino?: string; dias_estadia?: number },
+  signal?: AbortSignal,
+): Promise<ChatResponse> {
+  const res = await fetchComTelemetria<ChatResponse>(
+    "/api/v1/chat/mensagem",
+    {
+      method: "POST",
+      body: JSON.stringify({ mensagens, ...contexto }),
+      ...(signal ? { signal } : {}),
+    },
+    { userId },
+  );
+  return res.data;
 }
 
 export async function listarDestinosApi(): Promise<DestinoCatalogo[]> {
@@ -363,20 +359,4 @@ export async function consultarReadyzApi(): Promise<ReadyzResponse> {
     method: "GET",
   });
   return res.data;
-}
-
-export async function consultarTelemetriaApi(): Promise<TelemetriaBackend | null> {
-  try {
-    const res = await fetchComTelemetria<TelemetriaBackend>(
-      "/api/v1/telemetria",
-      { method: "GET" },
-      { includeSupportKey: true },
-    );
-    return res.data;
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
-      return null;
-    }
-    throw err;
-  }
 }

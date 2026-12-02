@@ -4,9 +4,7 @@ import {
   calcularCustosApi,
   compartilharRoteiroApi,
   consultarReadyzApi,
-  consultarTelemetriaApi,
   excluirRoteiroApi,
-  exportarGpxApi,
   listarDestinosApi,
   listarMinhasViagensApi,
   marcarVisitaApi,
@@ -27,8 +25,6 @@ import {
   type ReadyzResponse,
   type RoteiroRequest,
   type RoteiroResponse,
-  type TelemetriaBackend,
-  type TelemetriaUltimaChamada,
   type UsuarioPerfil,
   type Veiculo,
 } from "../types/schemas.ts";
@@ -50,10 +46,7 @@ export interface UseViagemReturn {
   setRotaSelecionadaIdx: (idx: number) => void;
   historico: RoteiroResponse[];
   destinosCatalogo: DestinoCatalogo[];
-  telemetriaBackend: TelemetriaBackend | null;
   readyz: ReadyzResponse | null;
-  apiOnline: boolean;
-  ultimaTelemetria: TelemetriaUltimaChamada | null;
   planejando: boolean;
   carregandoMapa: boolean;
   streamingGuia: boolean;
@@ -68,10 +61,24 @@ export interface UseViagemReturn {
   regerarGuiaStreaming: () => Promise<void>;
   atualizarVeiculoNoMapa: (veiculo: Veiculo) => Promise<void>;
   atualizarPassageiros: (qtd: number) => Promise<void>;
-  exportarGpx: (roteiroId: string) => Promise<void>;
-  compartilharWhatsApp: (roteiroId: string) => Promise<void>;
+  enviarRoteiro: (
+    roteiroId: string,
+    canal: "whatsapp" | "email",
+    destinatario: string,
+    nomeDestinatario?: string,
+  ) => Promise<boolean>;
   limparEstadoAtual: () => void;
-  atualizarTelemetria: () => Promise<void>;
+}
+
+// Falha no servidor: o usuário vê só uma mensagem amigável e o protocolo para o suporte.
+// O detalhe técnico vai para a DLQ e o alerta da equipe no Telegram (backend + n8n).
+function mensagemFalhaAmigavel(err: unknown, padrao: string): string {
+  if (err instanceof ApiError && err.status >= 500) {
+    const protocolo = err.requestId ? ` Protocolo: ${err.requestId.slice(0, 8)}.` : "";
+    return `${padrao} Nossa equipe já foi avisada; tente novamente em instantes.${protocolo}`;
+  }
+  if (err instanceof ApiError) return err.message;
+  return "Sem conexão com o servidor. Verifique sua internet e tente novamente.";
 }
 
 export function useViagem({
@@ -86,10 +93,7 @@ export function useViagem({
   const [destinosCatalogo, setDestinosCatalogo] = useState<DestinoCatalogo[]>(() => [
     ...DESTINOS_PADRAO,
   ]);
-  const [telemetriaBackend, setTelemetriaBackend] = useState<TelemetriaBackend | null>(null);
   const [readyz, setReadyz] = useState<ReadyzResponse | null>(null);
-  const [apiOnline, setApiOnline] = useState<boolean>(true);
-  const [ultimaTelemetria, setUltimaTelemetria] = useState<TelemetriaUltimaChamada | null>(null);
   const [planejando, setPlanejando] = useState<boolean>(false);
   const [carregandoMapa, setCarregandoMapa] = useState<boolean>(false);
   const [streamingGuia, setStreamingGuia] = useState<boolean>(false);
@@ -101,24 +105,16 @@ export function useViagem({
   const mapAbortRef = useRef<AbortController | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
 
-  const atualizarTelemetria = useCallback(async (): Promise<void> => {
+  const atualizarStatusApi = useCallback(async (): Promise<void> => {
     try {
-      const [readyData, telData] = await Promise.all([
-        consultarReadyzApi(),
-        consultarTelemetriaApi().catch(() => null),
-      ]);
-      setReadyz(readyData);
-      setApiOnline(readyData.status === "pronto");
-      if (telData) {
-        setTelemetriaBackend(telData);
-      }
+      setReadyz(await consultarReadyzApi());
     } catch {
-      setApiOnline(false);
+      setReadyz(null);
     }
   }, []);
 
   useEffect(() => {
-    void atualizarTelemetria();
+    void atualizarStatusApi();
     void listarDestinosApi()
       .then((remotos) => {
         setDestinosCatalogo(mesclarCatalogosDestinos(remotos));
@@ -126,13 +122,13 @@ export function useViagem({
       .catch(() => undefined);
 
     const intervalId = window.setInterval(() => {
-      void atualizarTelemetria();
+      void atualizarStatusApi();
     }, 30000);
 
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [atualizarTelemetria]);
+  }, [atualizarStatusApi]);
 
   const carregarMapaParaRoteiro = useCallback(
     async (
@@ -266,15 +262,6 @@ export function useViagem({
         const novoRoteiro = res.data;
 
         setRoteiroAtual(novoRoteiro);
-        setUltimaTelemetria({
-          requestId: res.requestId,
-          serverProcessTimeMs: res.processTimeMs,
-          clientTotalTimeMs: res.clientTimeMs,
-          origemLabel: `${novoRoteiro.origem.cidade} - ${novoRoteiro.origem.uf}`,
-          destinoLabel: `${novoRoteiro.destino.cidade} - ${novoRoteiro.destino.uf}`,
-          provedores: novoRoteiro.provedores,
-          registradoEm: new Date().toISOString(),
-        });
 
         setHistorico((prev) => {
           const atualizado = [novoRoteiro, ...prev.filter((r) => r.id !== novoRoteiro.id)];
@@ -290,10 +277,7 @@ export function useViagem({
           `${novoRoteiro.origem.nome} → ${novoRoteiro.destino.nome}`,
         );
 
-        void Promise.all([
-          carregarMapaParaRoteiro(novoRoteiro, uid, payload.veiculo, payload.passageiros),
-          atualizarTelemetria(),
-        ]);
+        void carregarMapaParaRoteiro(novoRoteiro, uid, payload.veiculo, payload.passageiros);
       };
 
       try {
@@ -308,8 +292,11 @@ export function useViagem({
             await executar(novoVisitante.user_id);
             return;
           } catch (retryErr) {
-            const msg = retryErr instanceof Error ? retryErr.message : "Erro ao planejar viagem.";
-            onNotify("error", "Falha ao planejar viagem", msg);
+            onNotify(
+              "error",
+              "Falha ao planejar viagem",
+              mensagemFalhaAmigavel(retryErr, "Não foi possível gerar o roteiro agora."),
+            );
             return;
           }
         }
@@ -317,9 +304,11 @@ export function useViagem({
           onNotify("warning", "Planejamento já em andamento", err.message);
           return;
         }
-        const msg =
-          err instanceof Error ? err.message : "Não foi possível conectar ao servidor de roteiros.";
-        onNotify("error", "Erro ao planejar viagem", msg);
+        onNotify(
+          "error",
+          "Não foi possível planejar a viagem",
+          mensagemFalhaAmigavel(err, "Não foi possível gerar o roteiro agora."),
+        );
       } finally {
         if (planAbortRef.current === controller) {
           planAbortRef.current = null;
@@ -327,7 +316,7 @@ export function useViagem({
         }
       }
     },
-    [atualizarTelemetria, carregarMapaParaRoteiro, onNotify, planejando, renovarVisitante, usuario],
+    [carregarMapaParaRoteiro, onNotify, planejando, renovarVisitante, usuario],
   );
 
   const selecionarViagem = useCallback(
@@ -336,17 +325,6 @@ export function useViagem({
       setRoteiroAtual(roteiro);
       setGuiaStreamTexto(null);
       setStreamingGuia(false);
-      setUltimaTelemetria((prev) => ({
-        requestId: prev?.requestId ?? null,
-        serverProcessTimeMs: prev?.serverProcessTimeMs ?? null,
-        clientTotalTimeMs:
-          Object.values(roteiro.provedores).reduce((acc, p) => acc + p.tempo_ms, 0) ||
-          (prev?.clientTotalTimeMs ?? 0),
-        origemLabel: `${roteiro.origem.cidade} - ${roteiro.origem.uf}`,
-        destinoLabel: `${roteiro.destino.cidade} - ${roteiro.destino.uf}`,
-        provedores: roteiro.provedores,
-        registradoEm: roteiro.criado_em,
-      }));
       if (usuario) {
         await carregarMapaParaRoteiro(roteiro, usuario.user_id, veiculoMapa, passageiros);
       }
@@ -372,13 +350,12 @@ export function useViagem({
           setGuiaStreamTexto(null);
         }
         onNotify("info", "Viagem removida", "O roteiro foi excluído do seu histórico.");
-        void atualizarTelemetria();
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Não foi possível excluir a viagem.";
         onNotify("error", "Erro ao excluir viagem", msg);
       }
     },
-    [atualizarTelemetria, onNotify, roteiroAtual?.id, usuario],
+    [onNotify, roteiroAtual?.id, usuario],
   );
 
   const alternarVisita = useCallback(
@@ -517,38 +494,35 @@ export function useViagem({
     [mapaRota, roteiroAtual, veiculoMapa],
   );
 
-  const exportarGpx = useCallback(
-    async (roteiroId: string): Promise<void> => {
-      if (!usuario) return;
+  const enviarRoteiro = useCallback(
+    async (
+      roteiroId: string,
+      canal: "whatsapp" | "email",
+      destinatario: string,
+      nomeDestinatario?: string,
+    ): Promise<boolean> => {
+      if (!usuario) return false;
       try {
-        const { blob, filename } = await exportarGpxApi(roteiroId, usuario.user_id);
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-        onNotify("success", "Arquivo GPX 1.1 baixado", filename);
+        const res = await compartilharRoteiroApi(
+          roteiroId,
+          canal,
+          destinatario,
+          usuario.user_id,
+          nomeDestinatario,
+        );
+        onNotify(
+          "success",
+          canal === "email" ? "Roteiro a caminho do e-mail" : "Roteiro a caminho do WhatsApp",
+          `O envio foi agendado e chega em instantes. Protocolo: ${res.protocolo}.`,
+        );
+        return true;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Falha ao gerar arquivo GPX.";
-        onNotify("error", "Erro ao exportar GPX", msg);
-      }
-    },
-    [onNotify, usuario],
-  );
-
-  const compartilharWhatsApp = useCallback(
-    async (roteiroId: string): Promise<void> => {
-      if (!usuario) return;
-      try {
-        const res = await compartilharRoteiroApi(roteiroId, "whatsapp", usuario.user_id);
-        window.open(res.link_whatsapp, "_blank", "noopener,noreferrer");
-        onNotify("success", "Pronto para compartilhar", "Resumo enviado para o WhatsApp.");
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : "Erro ao gerar link do WhatsApp.";
-        onNotify("error", "Erro ao compartilhar", msg);
+        onNotify(
+          "error",
+          "Não foi possível enviar o roteiro",
+          mensagemFalhaAmigavel(err, "O envio não pôde ser agendado agora."),
+        );
+        return false;
       }
     },
     [onNotify, usuario],
@@ -561,10 +535,7 @@ export function useViagem({
     setRotaSelecionadaIdx,
     historico,
     destinosCatalogo,
-    telemetriaBackend,
     readyz,
-    apiOnline,
-    ultimaTelemetria,
     planejando,
     carregandoMapa,
     streamingGuia,
@@ -579,9 +550,7 @@ export function useViagem({
     regerarGuiaStreaming,
     atualizarVeiculoNoMapa,
     atualizarPassageiros,
-    exportarGpx,
-    compartilharWhatsApp,
+    enviarRoteiro,
     limparEstadoAtual,
-    atualizarTelemetria,
   };
 }
