@@ -332,3 +332,101 @@ def test_limita_resultado_a_vinte_postos() -> None:
     )
 
     assert len(resultado) == 20
+
+
+def _postos_aleatorios(quantidade: int, semente: int) -> list:
+    import random
+
+    from app.schemas.roteiros import PostoCombustivel
+
+    gerador = random.Random(semente)
+    return [
+        PostoCombustivel(
+            cnpj=f"{i:014d}",
+            razao_social=f"Posto {i}",
+            uf="PI",
+            lat=gerador.uniform(-6.5, -2.5),
+            lon=gerador.uniform(-43.5, -40.0),
+            status_sigaf="Ativo",
+            validacao_geografica="Validado",
+            distancia_rota_km=0,
+        )
+        for i in range(quantidade)
+    ]
+
+
+def _rota_br343(pontos: int) -> list[tuple[float, float]]:
+    """Traçado sinuoso Teresina → Piripiri (aprox. BR-343)."""
+    import math
+
+    return [
+        (
+            -5.09 + (-4.27 + 5.09) * t + 0.05 * math.sin(12 * t),
+            -42.80 + (-41.78 + 42.80) * t,
+        )
+        for t in (i / (pontos - 1) for i in range(pontos))
+    ]
+
+
+def test_indice_espacial_equivale_a_varredura_completa(monkeypatch) -> None:
+    """O índice em grade devolve exatamente os mesmos postos e distâncias da força bruta."""
+    postos = _postos_aleatorios(4000, semente=343)
+    geometria = _rota_br343(300)
+    monkeypatch.setattr(anp_service, "MAX_POSTOS_POR_ROTA", 10_000)
+
+    esperado = sorted(
+        (p.cnpj, round(d, 2))
+        for p in postos
+        if (d := anp_service._distancia_ate_rota(p, geometria)) <= anp_service.RAIO_POSTOS_ROTA_KM
+    )
+    obtido = sorted(
+        (p.cnpj, p.distancia_rota_km)
+        for p in anp_service.buscar_postos_proximos(postos, geometria)
+    )
+
+    assert len(esperado) > 50
+    assert obtido == esperado
+
+
+def test_busca_escala_para_o_cadastro_nacional() -> None:
+    """~40 mil postos x rota de 1.500 pontos não pode travar o event loop por segundos."""
+    import time
+
+    postos = _postos_aleatorios(40_000, semente=1)
+    geometria = _rota_br343(1500)
+
+    inicio = time.perf_counter()
+    anp_service.buscar_postos_proximos(postos, geometria)
+    assert time.perf_counter() - inicio < 2.0
+
+
+def test_downloads_concorrentes_com_cache_frio_baixam_uma_vez_so() -> None:
+    """Várias rotas pedidas ao mesmo tempo não multiplicam as chamadas à ANP (evita 429)."""
+    from app.core.cache import cache
+
+    chamadas: list[str] = []
+
+    async def responder(request: httpx.Request) -> httpx.Response:
+        chamadas.append(request.url.params["numeropagina"])
+        await asyncio.sleep(0.01)
+        registro = {
+            "cnpj": "12345678000190",
+            "razaoSocial": "Posto Exemplo LTDA",
+            "uf": "PI",
+            "latitude": "-5.09",
+            "longitude": "-42.80",
+        }
+        return httpx.Response(
+            200,
+            json={"data": [registro], "searchPageFilter": {"totalPagina": 2}},
+        )
+
+    async def cenario() -> list[list]:
+        cache.limpar()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(responder)) as client:
+            return await asyncio.gather(*(anp_service.obter_cadastro_anp(client) for _ in range(5)))
+
+    resultados = asyncio.run(cenario())
+
+    assert chamadas == ["1", "2"]
+    assert all(len(r) == 2 for r in resultados)

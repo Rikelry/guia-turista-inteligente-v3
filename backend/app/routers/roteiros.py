@@ -388,8 +388,15 @@ async def mapa_rota(
             "O mapa continuará sem os marcadores de postos."
         )
 
+    # Busca de postos é CPU-bound (dezenas de milhares de postos): roda fora do event loop.
+    postos_por_rota = await asyncio.gather(
+        *(asyncio.to_thread(buscar_postos_proximos, postos_anp, r.geometria) for r in rotas)
+    )
+
     alternativas: list[RotaAlternativa] = []
-    for i, (rota, alt) in enumerate(zip(rotas, altimetrias, strict=True)):
+    for i, (rota, alt, postos) in enumerate(
+        zip(rotas, altimetrias, postos_por_rota, strict=True)
+    ):
         rotulo = f"Sugestão {i + 1:02d} · " + (
             "Menor tempo" if i == 0 else "Mais econômica" if i == mais_curta else "Alternativa"
         )
@@ -410,10 +417,7 @@ async def mapa_rota(
                     payload.passageiros,
                     alt.penalizacao_pct,
                 ),
-                postos=buscar_postos_proximos(
-                    postos_anp,
-                    rota.geometria,
-                ),
+                postos=postos,
             )
         )
     return MapaRotaResponse(rotas=alternativas)

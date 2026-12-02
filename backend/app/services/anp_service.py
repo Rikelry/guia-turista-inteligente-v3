@@ -1,5 +1,6 @@
 """Integração com a API pública de revendedores de combustíveis da ANP."""
 
+import asyncio
 import logging
 import math
 from datetime import date, datetime
@@ -126,14 +127,35 @@ def _normalizar_posto(dados: dict[str, Any]) -> PostoCombustivel | None:
         return None
 
 
+# Single-flight: com o cache frio, só uma requisição baixa as ~10 páginas da ANP; as demais
+# esperam e reaproveitam o resultado (evita HTTP 429 por downloads concorrentes).
+_locks_download: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
+CHAVE_CACHE_ANP = ("anp", "cadastro_combustiveis")
+
+
+def _lock_download() -> asyncio.Lock:
+    """Um lock por event loop (o servidor tem um só; os testes criam vários)."""
+    loop = asyncio.get_running_loop()
+    if loop not in _locks_download:
+        _locks_download.clear()
+        _locks_download[loop] = asyncio.Lock()
+    return _locks_download[loop]
+
+
 async def obter_cadastro_anp(client: httpx.AsyncClient) -> list[PostoCombustivel]:
     """Obtém o cadastro de postos da ANP, utilizando cache e paginação."""
-    chave_cache = ("anp", "cadastro_combustiveis")
-    dados_cache = cache.obter(chave_cache)
-
+    dados_cache = cache.obter(CHAVE_CACHE_ANP)
     if dados_cache is not None:
         return dados_cache
 
+    async with _lock_download():
+        dados_cache = cache.obter(CHAVE_CACHE_ANP)
+        if dados_cache is not None:
+            return dados_cache
+        return await _baixar_cadastro_anp(client)
+
+
+async def _baixar_cadastro_anp(client: httpx.AsyncClient) -> list[PostoCombustivel]:
     config = obter_settings()
     postos: list[PostoCombustivel] = []
 
@@ -164,7 +186,7 @@ async def obter_cadastro_anp(client: httpx.AsyncClient) -> list[PostoCombustivel
 
         pagina += 1
 
-    cache.definir(chave_cache, postos, ttl=TTL_ANP_SEGUNDOS)
+    cache.definir(CHAVE_CACHE_ANP, postos, ttl=TTL_ANP_SEGUNDOS)
     logger.info("Cadastro ANP atualizado: %d postos.", len(postos))
 
     return postos
@@ -245,19 +267,72 @@ def _pontuacao_regulatoria(posto: PostoCombustivel) -> tuple[int, int, date]:
     return validado, status_informado, data
 
 
+# Tamanho da célula (graus) do índice espacial dos segmentos da rota.
+TAMANHO_CELULA_GRAUS = 0.1
+
+
+def _indexar_segmentos(
+    geometria: list[tuple[float, float]], raio_km: float
+) -> dict[tuple[int, int], list[int]]:
+    """Grade célula → segmentos cuja caixa, ampliada pelo raio, cobre a célula.
+
+    Qualquer posto a até `raio_km` de um segmento cai dentro dessa caixa ampliada, então
+    basta comparar o posto com os segmentos da sua própria célula (resultado idêntico à
+    varredura completa, sem o custo de postos x segmentos).
+    """
+    margem_lat = raio_km / 110.574
+    grade: dict[tuple[int, int], list[int]] = {}
+    for i in range(len(geometria) - 1):
+        (lat1, lon1), (lat2, lon2) = geometria[i], geometria[i + 1]
+        cos_lat = max(math.cos(math.radians(max(abs(lat1), abs(lat2)) + margem_lat)), 0.01)
+        margem_lon = raio_km / (111.320 * cos_lat)
+        lat_min = math.floor((min(lat1, lat2) - margem_lat) / TAMANHO_CELULA_GRAUS)
+        lat_max = math.floor((max(lat1, lat2) + margem_lat) / TAMANHO_CELULA_GRAUS)
+        lon_min = math.floor((min(lon1, lon2) - margem_lon) / TAMANHO_CELULA_GRAUS)
+        lon_max = math.floor((max(lon1, lon2) + margem_lon) / TAMANHO_CELULA_GRAUS)
+        for cy in range(lat_min, lat_max + 1):
+            for cx in range(lon_min, lon_max + 1):
+                grade.setdefault((cy, cx), []).append(i)
+    return grade
+
+
 def buscar_postos_proximos(
     postos: list[PostoCombustivel],
     geometria: list[tuple[float, float]],
 ) -> list[PostoCombustivel]:
-    """Filtra e ordena postos próximos à rota."""
+    """Filtra e ordena postos próximos à rota.
+
+    CPU-bound: o router chama via asyncio.to_thread para não travar o event loop.
+    """
     if not geometria:
         return []
 
     proximos: list[PostoCombustivel] = []
 
-    for posto in postos:
-        distancia = _distancia_ate_rota(posto, geometria)
+    if len(geometria) == 1:
+        candidatos = ((posto, _distancia_ate_rota(posto, geometria)) for posto in postos)
+    else:
+        grade = _indexar_segmentos(geometria, RAIO_POSTOS_ROTA_KM)
 
+        def distancias() -> Any:
+            for posto in postos:
+                celula = (
+                    math.floor(posto.lat / TAMANHO_CELULA_GRAUS),
+                    math.floor(posto.lon / TAMANHO_CELULA_GRAUS),
+                )
+                segmentos = grade.get(celula)
+                if not segmentos:
+                    continue
+                yield posto, min(
+                    _distancia_ponto_segmento_km(
+                        (posto.lat, posto.lon), geometria[i], geometria[i + 1]
+                    )
+                    for i in segmentos
+                )
+
+        candidatos = distancias()
+
+    for posto, distancia in candidatos:
         if distancia <= RAIO_POSTOS_ROTA_KM:
             proximos.append(
                 posto.model_copy(
