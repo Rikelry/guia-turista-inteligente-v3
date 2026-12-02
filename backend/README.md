@@ -74,8 +74,10 @@ Todas as rotas de roteiro exigem o header `X-User-Id` de uma sessão ativa (401 
 | `GET /api/v1/roteiros/minhas-viagens` | Histórico do usuário |
 | `DELETE /api/v1/roteiros/{id}` | Exclui um roteiro |
 | `PATCH /api/v1/roteiros/{id}/visitas` | `{ atrativo_id, visitado }` |
-| `POST /api/v1/roteiros/{id}/compartilhar` | Agenda o envio em segundo plano e devolve o link do WhatsApp |
+| `POST /api/v1/roteiros/{id}/compartilhar` | `{ canal: email\|whatsapp, destinatario, nome_destinatario? }` → 202 com `protocolo`. Publica `turismo.roteiro.despachar` no n8n em BackgroundTasks (falha vai para a DLQ) |
+| `POST /api/v1/chat/mensagem` | Diálogo com o Gemini para montar o roteiro (`mensagens`, `destino?`, `idioma?`). Idioma do corpo ou do `Accept-Language` |
 | `GET /api/v1/roteiros/destinos` | Catálogo de destinos (para sugestões por Haversine na SPA) |
-| `GET /api/v1/telemetria` | Métricas, provedores ativos e circuit breakers |
+| `GET /api/v1/telemetria` | Métricas, provedores ativos e circuit breakers (exige `X-Support-Key`) |
+| `GET /api/v1/suporte/{status,uptime,telemetria}` · `POST /api/v1/suporte/testardlq` | Operação do ChatOps no Telegram (exige `X-Support-Key`) |
 | `POST /api/v1/telemetria/auditoria` | Registra um evento de auditoria em segundo plano (202) |
 | `GET /metrics` | Exportador Prometheus |

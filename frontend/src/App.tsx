@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { BotoesControleViagem } from "./components/BotoesControleViagem.tsx";
+import { ChatRoteiro } from "./components/ChatRoteiro.tsx";
 import { Footer } from "./components/Footer.tsx";
 import { Header } from "./components/Header.tsx";
 import { HistoricoViagens } from "./components/HistoricoViagens.tsx";
@@ -7,19 +8,22 @@ import { LoginScreen } from "./components/LoginScreen.tsx";
 import { MapaRota } from "./components/MapaRota.tsx";
 import { RoteiroForm } from "./components/RoteiroForm.tsx";
 import { RoteiroResult } from "./components/RoteiroResult.tsx";
-import { TelemetriaCard } from "./components/TelemetriaCard.tsx";
 import { ToastContainer } from "./components/Toast.tsx";
 import { useAuth } from "./hooks/useAuth.ts";
+import { useIdioma } from "./hooks/useIdioma.ts";
 import { useNetworkStatus } from "./hooks/useNetworkStatus.ts";
 import { useSessionTimer } from "./hooks/useSessionTimer.ts";
 import { useTheme } from "./hooks/useTheme.ts";
 import { useToasts } from "./hooks/useToasts.ts";
 import { useViagem } from "./hooks/useViagem.ts";
+import { enviarMensagemChatApi } from "./services/api.ts";
+import type { ChatMensagem } from "./types/schemas.ts";
 
 type AbaResultado = "visao_geral" | "mapa" | "guia";
 
 export function App() {
   const { isDark, toggleTheme } = useTheme();
+  const { idioma, alterarIdioma } = useIdioma();
   const { toasts, addToast, dismissToast } = useToasts();
   const networkStatus = useNetworkStatus();
   const [abaAtiva, setAbaAtiva] = useState<AbaResultado>("visao_geral");
@@ -66,6 +70,14 @@ export function App() {
 
   limparEstadoRef.current = viagem.limparEstadoAtual;
 
+  const enviarMensagemChat = useCallback(
+    async (mensagens: ChatMensagem[], contexto: { destino?: string; dias_estadia?: number }) => {
+      const usuario = auth.usuario ?? (await auth.renovarVisitante());
+      return enviarMensagemChatApi(mensagens, usuario.user_id, contexto);
+    },
+    [auth],
+  );
+
   if (!auth.usuario) {
     return (
       <div className="app-shell">
@@ -110,6 +122,8 @@ export function App() {
         onVoltarParaGoogle={auth.voltarParaGoogle}
         onSairGoogle={auth.sairDaContaGoogle}
         onEncerrarSessao={auth.encerrarSessao}
+        idioma={idioma}
+        onAlterarIdioma={alterarIdioma}
       />
 
       <main id="conteudo-principal" className="dashboard-container">
@@ -155,8 +169,8 @@ export function App() {
 
               <BotoesControleViagem
                 roteiro={viagem.roteiroAtual}
-                onCompartilharWhatsApp={(id) => void viagem.compartilharWhatsApp(id)}
-                onExportarGpx={(id) => void viagem.exportarGpx(id)}
+                nomeUsuario={auth.usuario.tipo === "google" ? auth.usuario.nome : null}
+                onEnviar={viagem.enviarRoteiro}
                 onExcluir={(id) => void viagem.excluirViagem(id)}
               />
 
@@ -202,15 +216,15 @@ export function App() {
         </div>
 
         <div className="dashboard-sidebar-column">
-          <TelemetriaCard
-            usuario={auth.usuario}
-            sessionTimer={sessionTimer}
-            networkStatus={networkStatus}
-            apiOnline={viagem.apiOnline}
-            readyz={viagem.readyz}
-            telemetriaBackend={viagem.telemetriaBackend}
-            ultimaTelemetria={viagem.ultimaTelemetria}
-            meusRoteirosCount={viagem.historico.length}
+          <ChatRoteiro
+            idioma={idioma}
+            destino={
+              viagem.roteiroAtual
+                ? `${viagem.roteiroAtual.destino.cidade} - ${viagem.roteiroAtual.destino.uf}`
+                : undefined
+            }
+            diasEstadia={viagem.roteiroAtual?.dias_estadia}
+            onEnviarMensagem={enviarMensagemChat}
           />
 
           <HistoricoViagens

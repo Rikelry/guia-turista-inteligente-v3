@@ -27,7 +27,6 @@ import httpx
 
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
@@ -61,7 +60,7 @@ from app.schemas.roteiros import (
 )
 
 # Serviços
-from app.services import incidentes_service, storage_service
+from app.services import despacho_service, incidentes_service, storage_service
 from app.services.anp_service import buscar_postos_proximos, obter_cadastro_anp
 from app.services.custos_service import calcular_custos
 from app.services.gemini_service import (
@@ -388,8 +387,15 @@ async def mapa_rota(
             "O mapa continuará sem os marcadores de postos."
         )
 
+    # Busca de postos é CPU-bound (dezenas de milhares de postos): roda fora do event loop.
+    postos_por_rota = await asyncio.gather(
+        *(asyncio.to_thread(buscar_postos_proximos, postos_anp, r.geometria) for r in rotas)
+    )
+
     alternativas: list[RotaAlternativa] = []
-    for i, (rota, alt) in enumerate(zip(rotas, altimetrias, strict=True)):
+    for i, (rota, alt, postos) in enumerate(
+        zip(rotas, altimetrias, postos_por_rota, strict=True)
+    ):
         rotulo = f"Sugestão {i + 1:02d} · " + (
             "Menor tempo" if i == 0 else "Mais econômica" if i == mais_curta else "Alternativa"
         )
@@ -410,10 +416,7 @@ async def mapa_rota(
                     payload.passageiros,
                     alt.penalizacao_pct,
                 ),
-                postos=buscar_postos_proximos(
-                    postos_anp,
-                    rota.geometria,
-                ),
+                postos=postos,
             )
         )
     return MapaRotaResponse(rotas=alternativas)
@@ -522,23 +525,16 @@ async def marcar_visita(
     return roteiro
 
 
-async def despachar_compartilhamento_background(
-    roteiro_id: str, canal: str, destinatario: str
-) -> None:
-    """Simula o envio (webhook/e-mail) sem atrasar a resposta. Aqui entraria a integração real."""
-    await asyncio.sleep(0)
-    logger.info("Roteiro %s compartilhado via %s com %s", roteiro_id, canal, destinatario)
-
-
 @router.post(
     "/{roteiro_id}/compartilhar",
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Compartilha em segundo plano",
+    summary="Envia o roteiro por E-mail ou WhatsApp (n8n, em segundo plano)",
 )
 async def compartilhar(
     roteiro_id: str,
     payload: CompartilharRequest,
     background_tasks: BackgroundTasks,
+    client: HttpClient,
     usuario: UsuarioAtivo,
 ) -> dict[str, str]:
     roteiro = await storage_service.buscar_viagem(
@@ -546,17 +542,21 @@ async def compartilhar(
     )
     if roteiro is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Roteiro não encontrado.")
-    resumo = (
-        f"Roteiro {roteiro['origem']['nome']} → {roteiro['destino']['nome']}: "
-        f"{roteiro['rota']['resumo']}. Clima: {roteiro['clima']['condicao']}."
-    )
+
+    request_id = request_id_atual.get()
+    if request_id == "-":
+        request_id = uuid4().hex
+
     background_tasks.add_task(
-        despachar_compartilhamento_background,
-        roteiro_id=roteiro_id,
-        canal=payload.canal,
-        destinatario=payload.destinatario or "contato@guiadoturista.com.br",
+        despacho_service.despachar_roteiro,
+        client,
+        roteiro,
+        payload.canal,
+        payload.destinatario,
+        request_id,
+        payload.nome_destinatario or (usuario.nome if usuario.tipo == "google" else None),
     )
-    return {"status": "agendado", "link_whatsapp": f"https://wa.me/?text={quote(resumo)}"}
+    return {"status": "agendado", "canal": payload.canal, "protocolo": request_id[:8]}
 
 
 @router.get("/destinos", summary="Catálogo de destinos curados (para sugestões por proximidade)")

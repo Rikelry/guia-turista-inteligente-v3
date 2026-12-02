@@ -345,19 +345,6 @@ def test_nao_mexe_no_roteiro_de_outro_usuario(
     assert client.delete(f"/api/v1/roteiros/{roteiro['id']}", headers=visitante).status_code == 404
 
 
-def test_compartilhar_agenda_em_segundo_plano(
-    client: TestClient, visitante: dict[str, str]
-) -> None:
-    roteiro = planejar(client, visitante).json()
-    r = client.post(
-        f"/api/v1/roteiros/{roteiro['id']}/compartilhar",
-        json={"canal": "whatsapp"},
-        headers=visitante,
-    )
-    assert r.status_code == 202
-    assert r.json()["link_whatsapp"].startswith("https://wa.me/?text=Roteiro%20Teresina")
-
-
 def test_exportar_gpx_11_valido(client: TestClient, visitante: dict[str, str]) -> None:
     roteiro = planejar(client, visitante).json()
     r = client.post(

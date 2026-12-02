@@ -1,0 +1,566 @@
+{
+  "name": "Guia Turista · 02 Telegram ChatOps",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## ChatOps da equipe de suporte\nComandos: **/status**, **/uptime**, **/telemetria**, **/testardlq**.\n\n1. Telegram Trigger recebe a mensagem.\n2. **Validar Chat ID** confere a lista de chats autorizados.\n3. **Comando** (Switch) escolhe o endpoint do FastAPI.\n4. A chamada HTTP leva o cabeçalho `X-Support-Key` (credencial).\n5. A resposta volta formatada no chat.\n\nEdite os Chat IDs e a URL da API em **Validar Chat ID**.",
+        "height": 320,
+        "width": 420
+      },
+      "id": "2176e27b-397c-5e80-883f-8e6ec8fb9fff",
+      "name": "Sobre",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "bd8fe55d-edf2-56c3-8398-418438daf7b9",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        360
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "gtTelegramBot001",
+          "name": "Guia Turista · Telegram Bot"
+        }
+      },
+      "webhookId": "b251c003-fcdc-52aa-87b8-3623ea3dbb13"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edite aqui: Chat IDs autorizados (equipe de suporte) e URL do FastAPI vista pelo n8n.\nconst CHAT_IDS_AUTORIZADOS = ['123456789', '-1001234567890'];\nconst API_BASE_URL = 'http://host.docker.internal:8000';\n\nreturn $input.all().map(({ json }) => {\n  const msg = json.message ?? json.edited_message ?? {};\n  const chatId = String(msg.chat?.id ?? '');\n  const texto = String(msg.text ?? '').trim();\n  // \"/status@MeuBot argumento\" → \"/status\"\n  const comando = texto.split(/\\s+/)[0].split('@')[0].toLowerCase();\n  return {\n    json: {\n      chat_id: chatId,\n      usuario: msg.from?.username ?? msg.from?.first_name ?? 'desconhecido',\n      comando,\n      autorizado: CHAT_IDS_AUTORIZADOS.includes(chatId),\n      api_base_url: API_BASE_URL,\n    },\n  };\n});"
+      },
+      "id": "2262f0c5-e856-5154-ac45-56363f92e9cd",
+      "name": "Validar Chat ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fdd7a612-355f-5af6-a24b-53f21cc2ecf6",
+              "leftValue": "={{ $json.autorizado }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7565d2a1-44ff-59d4-bf6b-eb519a0deca4",
+      "name": "Chat autorizado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7a32bfc3-8a2e-5124-8966-5ae067e601b2",
+                    "leftValue": "={{ $json.comando }}",
+                    "rightValue": "/status",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "status"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "fcc75033-6839-5a91-a620-0b17d59d91f3",
+                    "leftValue": "={{ $json.comando }}",
+                    "rightValue": "/uptime",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "uptime"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "4810202f-839a-58eb-8c9a-a1c3301d90d1",
+                    "leftValue": "={{ $json.comando }}",
+                    "rightValue": "/telemetria",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "telemetria"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "90f40a9e-21f4-5ec1-9f58-a8bc5d9a6374",
+                    "leftValue": "={{ $json.comando }}",
+                    "rightValue": "/testardlq",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "testardlq"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "outro"
+        }
+      },
+      "id": "28032efa-cf90-5dcb-b0f2-fa6b53addb21",
+      "name": "Comando",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Validar Chat ID').first().json.api_base_url }}/api/v1/suporte/status",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "62e38b4d-e890-5315-8fde-4fef9ad1d758",
+      "name": "GET /suporte/status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        120
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtSupportKey0001",
+          "name": "Guia Turista · X-Support-Key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Validar Chat ID').first().json.api_base_url }}/api/v1/suporte/uptime",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "6357de84-8536-5a56-bdd6-4a0a52554052",
+      "name": "GET /suporte/uptime",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        280
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtSupportKey0001",
+          "name": "Guia Turista · X-Support-Key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Validar Chat ID').first().json.api_base_url }}/api/v1/suporte/telemetria",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "69511a92-6134-5863-bb20-63415916db00",
+      "name": "GET /suporte/telemetria",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        440
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtSupportKey0001",
+          "name": "Guia Turista · X-Support-Key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Validar Chat ID').first().json.api_base_url }}/api/v1/suporte/testardlq",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "39366220-6ad7-5f1c-902e-da35560f16cc",
+      "name": "POST /suporte/testardlq",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1140,
+        600
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtSupportKey0001",
+          "name": "Guia Turista · X-Support-Key"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const md = (v) => String(v ?? '').replace(/[_*\\[\\]()~`>#+\\-=|{}.!\\\\]/g, (c) => '\\\\' + c);\nconst bloco = (v) => String(v ?? '').replace(/[`\\\\]/g, (c) => '\\\\' + c);\n\nconst ctx = $('Validar Chat ID').first().json;\nconst r = $input.first().json;\nconst fmtTempo = (s) => {\n  const t = Math.floor(Number(s) || 0);\n  const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600), m = Math.floor((t % 3600) / 60);\n  return `${d}d ${h}h ${m}min`;\n};\nlet texto;\nif (r.error) {\n  const status = r.error.status ?? r.error.httpCode ?? '';\n  texto = `⚠️ *Falha ao consultar a API* ${md(status ? '(HTTP ' + status + ')' : '')}\\n${md(r.error.message ?? 'sem detalhes')}`;\n} else if (ctx.comando === '/status') {\n  const ok = r.status === 'operacional';\n  texto = `${ok ? '🟢' : '🔴'} *Status:* ${md(r.status)}\\n*Aplicação:* ${md(r.aplicacao)}\\n*Versão:* ${md(r.versao)}`;\n} else if (ctx.comando === '/uptime') {\n  texto = `⏱️ *Uptime:* ${md(fmtTempo(r.uptime_segundos))}\\n${md('(' + r.uptime_segundos + ' s)')}`;\n} else if (ctx.comando === '/telemetria') {\n  const abertos = (r.circuit_breakers ?? []).filter((b) => b.estado === 'aberto').map((b) => b.nome);\n  const sessoes = Object.entries(r.sessoes_ativas ?? {}).map(([k, v]) => `${k}: ${v}`).join(', ') || '—';\n  texto = [\n    '📊 *Telemetria*',\n    `*Requisições:* ${md(r.requisicoes_total)}`,\n    `*Latência média:* ${md(r.latencia_media_ms ?? '—')} ms · *p95:* ${md(r.latencia_p95_ms ?? '—')} ms`,\n    `*Roteiros gerados:* ${md(r.roteiros_gerados)} · *salvos:* ${md(r.total_roteiros_salvos)}`,\n    `*Sessões ativas:* ${md(sessoes)}`,\n    `*Provedores ativos:* ${md(r.provedores_ativos)}/${md(r.provedores_total)}`,\n    `*Circuitos abertos:* ${md(abertos.join(', ') || 'nenhum')}`,\n  ].join('\\n');\n} else if (ctx.comando === '/testardlq') {\n  texto = `🧪 *Teste da DLQ registrado*\\n*Incidente:* \\`${bloco(r.incidente_id)}\\`\\n*${md('request_id')}:* \\`${bloco(r.request_id)}\\`\\n${md('O alerta deve chegar em instantes neste chat.')}`;\n}\nreturn [{ json: { chat_id: ctx.chat_id, texto } }];"
+      },
+      "id": "8fc38335-325f-519f-9a31-c5432a84296a",
+      "name": "Formatar resposta",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const md = (v) => String(v ?? '').replace(/[_*\\[\\]()~`>#+\\-=|{}.!\\\\]/g, (c) => '\\\\' + c);\nconst bloco = (v) => String(v ?? '').replace(/[`\\\\]/g, (c) => '\\\\' + c);\n\nconst ctx = $('Validar Chat ID').first().json;\nconst comandos = [\n  '/status — estado operacional da API',\n  '/uptime — tempo de atividade',\n  '/telemetria — métricas e circuit breakers',\n  '/testardlq — dispara um incidente de teste',\n];\nconst texto = ['🤖 *Guia do Turista · Suporte*', '', ...comandos.map(md)].join('\\n');\nreturn [{ json: { chat_id: ctx.chat_id, texto } }];"
+      },
+      "id": "904abe72-d912-5b97-a6cf-2e104128c8ac",
+      "name": "Mensagem de ajuda",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const md = (v) => String(v ?? '').replace(/[_*\\[\\]()~`>#+\\-=|{}.!\\\\]/g, (c) => '\\\\' + c);\nconst bloco = (v) => String(v ?? '').replace(/[`\\\\]/g, (c) => '\\\\' + c);\n\nconst ctx = $input.first().json;\nconst texto = `⛔ ${md('Acesso não autorizado. Este bot é restrito à equipe de suporte.')}\\n${md('Seu Chat ID: ' + ctx.chat_id)}`;\nreturn [{ json: { chat_id: ctx.chat_id, texto } }];"
+      },
+      "id": "4d806740-06a1-5f3c-918a-c76d177d8933",
+      "name": "Acesso negado",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "MarkdownV2"
+        }
+      },
+      "id": "dfbfae88-8096-56f9-941b-fe656acb5cd4",
+      "name": "Telegram · responder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1600,
+        360
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "gtTelegramBot001",
+          "name": "Guia Turista · Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "MarkdownV2"
+        }
+      },
+      "id": "28b7041b-760c-5cc6-bc1a-24e5b038f9e4",
+      "name": "Telegram · negar",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        900
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "gtTelegramBot001",
+          "name": "Guia Turista · Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validar Chat ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar Chat ID": {
+      "main": [
+        [
+          {
+            "node": "Chat autorizado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat autorizado?": {
+      "main": [
+        [
+          {
+            "node": "Comando",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acesso negado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Comando": {
+      "main": [
+        [
+          {
+            "node": "GET /suporte/status",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GET /suporte/uptime",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "GET /suporte/telemetria",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "POST /suporte/testardlq",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mensagem de ajuda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /suporte/status": {
+      "main": [
+        [
+          {
+            "node": "Formatar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /suporte/uptime": {
+      "main": [
+        [
+          {
+            "node": "Formatar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /suporte/telemetria": {
+      "main": [
+        [
+          {
+            "node": "Formatar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST /suporte/testardlq": {
+      "main": [
+        [
+          {
+            "node": "Formatar resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar resposta": {
+      "main": [
+        [
+          {
+            "node": "Telegram · responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mensagem de ajuda": {
+      "main": [
+        [
+          {
+            "node": "Telegram · responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acesso negado": {
+      "main": [
+        [
+          {
+            "node": "Telegram · negar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "America/Fortaleza"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "id": "3cd2158bcc7e58"
+}

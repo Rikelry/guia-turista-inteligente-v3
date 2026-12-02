@@ -1,0 +1,267 @@
+{
+  "name": "Guia Turista · 03 Despacho do roteiro (E-mail / WhatsApp)",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Entrega multicanal do roteiro\nO FastAPI publica `turismo.roteiro.despachar` em **turismo-despachar-roteiro** (BackgroundTasks, depois do HTTP 202).\n\n- **email** → Resend com HTML transacional e GPX 1.1 em anexo.\n- **whatsapp** → WhatsApp Cloud API (mensagem de texto).\n\nO webhook responde só ao fim do fluxo (*Last Node*): se o provedor falhar, o FastAPI recebe erro e registra o incidente na DLQ, que alerta o Telegram.\n\nPara usar Gmail, troque o nó do Resend por um nó **Gmail → Send** com os mesmos campos.",
+        "height": 340,
+        "width": 440
+      },
+      "id": "9d341839-7d51-557f-8297-154279d5a3d2",
+      "name": "Sobre",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        120,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "turismo-despachar-roteiro",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "56558744-e739-5989-9162-e9c198911b59",
+      "name": "Webhook turismo-despachar-roteiro",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtWebhookSecret01",
+          "name": "Guia Turista · Segredo Webhook"
+        }
+      },
+      "webhookId": "aaea6ac3-9366-5831-a0c5-37dae1dd51d2"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Edite aqui: remetente verificado no Resend e Phone Number ID do WhatsApp Cloud API.\nconst EMAIL_REMETENTE = 'Guia do Turista <roteiros@seudominio.com.br>';\nconst WHATSAPP_PHONE_NUMBER_ID = '000000000000000';\n\nreturn $input.all().map(({ json }) => {\n  const evento = json.body ?? json;\n  const d = evento.data ?? {};\n  if (!['email', 'whatsapp'].includes(d.canal)) {\n    throw new Error(`Canal inválido: ${d.canal}`);\n  }\n  return {\n    json: {\n      ...d,\n      event_id: evento.event_id,\n      request_id: evento.request_id,\n      email_remetente: EMAIL_REMETENTE,\n      whatsapp_phone_number_id: WHATSAPP_PHONE_NUMBER_ID,\n    },\n  };\n});"
+      },
+      "id": "0766d78f-1535-504b-95e3-f144b31d91d1",
+      "name": "Preparar envio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "f8504f98-4e36-5895-ad43-4802e7402597",
+                    "leftValue": "={{ $json.canal }}",
+                    "rightValue": "email",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "email"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "d9f3a08a-5432-5fc5-9819-93b4eb8e6266",
+                    "leftValue": "={{ $json.canal }}",
+                    "rightValue": "whatsapp",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "whatsapp"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f8d25f0d-7b60-5416-aafa-63b05308c1a5",
+      "name": "Canal",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.resend.com/emails",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  from: $json.email_remetente,\n  to: [$json.destinatario],\n  subject: $json.assunto,\n  html: $json.html,\n  text: $json.texto,\n  attachments: $json.anexo ? [{ filename: $json.anexo.nome_arquivo, content: $json.anexo.conteudo_base64 }] : [],\n  headers: { 'X-Entity-Ref-ID': $json.request_id },\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "63188ba2-5d2e-50cc-aa36-44d289671f8c",
+      "name": "Resend · e-mail HTML",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        200
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtResendApi00001",
+          "name": "Guia Turista · Resend"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $json.whatsapp_phone_number_id }}/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  messaging_product: 'whatsapp',\n  recipient_type: 'individual',\n  to: $json.destinatario,\n  type: 'text',\n  text: { preview_url: false, body: $json.texto.slice(0, 4096) },\n}) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a5d05143-769f-5361-bc57-cb3d1859eb6c",
+      "name": "WhatsApp Cloud API · texto",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        920,
+        400
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "gtWhatsAppApi001",
+          "name": "Guia Turista · WhatsApp Cloud"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const envio = $('Preparar envio').first().json;\nconst resposta = $input.first().json;\nreturn [{\n  json: {\n    entregue: true,\n    canal: envio.canal,\n    roteiro_id: envio.roteiro_id,\n    request_id: envio.request_id,\n    // Resend devolve { id }; WhatsApp devolve { messages: [{ id }] }.\n    provedor_id: resposta.id ?? resposta.messages?.[0]?.id ?? null,\n  },\n}];"
+      },
+      "id": "171e5376-ba29-5f7d-a565-25bc61898f4a",
+      "name": "Resultado da entrega",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook turismo-despachar-roteiro": {
+      "main": [
+        [
+          {
+            "node": "Preparar envio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar envio": {
+      "main": [
+        [
+          {
+            "node": "Canal",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Canal": {
+      "main": [
+        [
+          {
+            "node": "Resend · e-mail HTML",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WhatsApp Cloud API · texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resend · e-mail HTML": {
+      "main": [
+        [
+          {
+            "node": "Resultado da entrega",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "WhatsApp Cloud API · texto": {
+      "main": [
+        [
+          {
+            "node": "Resultado da entrega",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "timezone": "America/Fortaleza"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "id": "de84d803eb4f5c"
+}

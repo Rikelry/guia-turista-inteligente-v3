@@ -1,0 +1,24 @@
+# n8n local para os workflows do Guia do Turista.
+#   docker compose -f n8n/docker-compose.yml up -d   →   http://localhost:5678
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      GENERIC_TIMEZONE: America/Fortaleza
+      TZ: America/Fortaleza
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      # O Telegram Trigger precisa de uma URL pública HTTPS (ngrok, Cloudflare Tunnel...).
+      WEBHOOK_URL: ${N8N_PUBLIC_URL:-http://localhost:5678/}
+    extra_hosts:
+      # Permite ao n8n chamar o FastAPI da máquina em http://host.docker.internal:8000
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      # Workflows e credenciais.json (se existir) ficam em /guia-n8n para o import via CLI.
+      - ./:/guia-n8n:ro
+
+volumes:
+  n8n_data:

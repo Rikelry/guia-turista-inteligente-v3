@@ -1,0 +1,38 @@
+[
+  {
+    "id": "gtWebhookSecret01",
+    "name": "Guia Turista · Segredo Webhook",
+    "type": "httpHeaderAuth",
+    "data": { "name": "X-N8N-Webhook-Secret", "value": "MESMO_VALOR_DE_N8N_WEBHOOK_SECRET_NO_BACKEND" }
+  },
+  {
+    "id": "gtSupportKey0001",
+    "name": "Guia Turista · X-Support-Key",
+    "type": "httpHeaderAuth",
+    "data": { "name": "X-Support-Key", "value": "MESMO_VALOR_DE_SUPPORT_API_KEY_NO_BACKEND" }
+  },
+  {
+    "id": "gtResendApi00001",
+    "name": "Guia Turista · Resend",
+    "type": "httpHeaderAuth",
+    "data": { "name": "Authorization", "value": "Bearer re_SUA_CHAVE_RESEND" }
+  },
+  {
+    "id": "gtWhatsAppApi001",
+    "name": "Guia Turista · WhatsApp Cloud",
+    "type": "httpHeaderAuth",
+    "data": { "name": "Authorization", "value": "Bearer SEU_TOKEN_WHATSAPP_CLOUD_API" }
+  },
+  {
+    "id": "gtGeminiApi00001",
+    "name": "Guia Turista · Gemini",
+    "type": "httpHeaderAuth",
+    "data": { "name": "x-goog-api-key", "value": "SUA_CHAVE_GOOGLE_AI_STUDIO" }
+  },
+  {
+    "id": "gtTelegramBot001",
+    "name": "Guia Turista · Telegram Bot",
+    "type": "telegramApi",
+    "data": { "accessToken": "TOKEN_DO_BOTFATHER" }
+  }
+]

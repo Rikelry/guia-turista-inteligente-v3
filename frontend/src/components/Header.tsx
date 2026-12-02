@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { GOOGLE_CLIENT_ID } from "../config.ts";
 import type { SessionTimerState } from "../hooks/useSessionTimer.ts";
+import { IDIOMAS } from "../services/idioma.ts";
 import type { UsuarioPerfil } from "../types/schemas.ts";
 import { GoogleSignInButton } from "./GoogleSignInButton.tsx";
 
@@ -17,6 +18,8 @@ export interface HeaderProps {
   onVoltarParaGoogle: () => Promise<void>;
   onSairGoogle: () => Promise<void>;
   onEncerrarSessao?: () => Promise<void>;
+  idioma?: string;
+  onAlterarIdioma?: (codigo: string) => void;
 }
 
 function primeiroNome(nome: string): string {
@@ -43,6 +46,8 @@ export function Header({
   onVoltarParaGoogle,
   onSairGoogle,
   onEncerrarSessao,
+  idioma,
+  onAlterarIdioma,
 }: HeaderProps) {
   const [menuAberto, setMenuAberto] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -102,6 +107,19 @@ export function Header({
             >
               ↩ Voltar para {primeiroNome(savedGoogleUser.nome)}
             </button>
+          )}
+
+          {idioma && onAlterarIdioma && (
+            <label className="lang-select" title="Idioma do guia e do chat com a IA">
+              <span className="visually-hidden">Idioma das respostas da IA</span>
+              <select value={idioma} onChange={(e) => onAlterarIdioma(e.target.value)}>
+                {IDIOMAS.map((i) => (
+                  <option key={i.codigo} value={i.codigo}>
+                    {i.bandeira} {i.rotulo}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
 
           <button
