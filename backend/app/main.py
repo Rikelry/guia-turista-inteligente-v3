@@ -34,7 +34,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import obter_settings
 from app.core.logging_config import configurar_logging, request_id_atual
 from app.core.metricas import metricas
-from app.routers import auth, roteiros, support, telemetria
+from app.routers import auth, chat, roteiros, support, telemetria
 from app.services.sessao_service import RegistroSessoes
 
 logger = logging.getLogger(__name__)
@@ -109,6 +109,7 @@ def criar_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(roteiros.router)
+    app.include_router(chat.router)
     app.include_router(telemetria.router)
     app.include_router(telemetria.router_metrics)
     app.include_router(support.router)
