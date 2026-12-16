@@ -40,6 +40,15 @@ sol" ficam em português. A interface da SPA continua em português.
 
 ## Como rodar
 
+### Tudo de uma vez (Docker)
+
+```bash
+docker compose up --build   # http://localhost:8000 · Swagger em /docs
+```
+
+Sobe o PostgreSQL e uma imagem única com a API e a SPA compilada. As migrations rodam na partida.
+Chaves opcionais (Gemini, Google, n8n) são lidas de `backend/.env`.
+
 ### 1. Backend (FastAPI)
 
 ```bash
@@ -47,6 +56,8 @@ cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env    # preencha GEMINI_API_KEY, N8N_WEBHOOK_URL, N8N_WEBHOOK_SECRET, SUPPORT_API_KEY
+docker compose -f ../docker-compose.yml up -d db   # PostgreSQL na porta 5433
+alembic upgrade head      # cria as tabelas
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
@@ -115,6 +126,29 @@ o incidente na DLQ, que dispara o alerta do workflow 01.
 
 No canal `whatsapp`, `destinatario` chega só com dígitos e DDI (`5586999990000`), sem `html` nem `anexo`.
 
+## Persistência (PostgreSQL)
+
+| Camada | Onde | Papel |
+| --- | --- | --- |
+| Schemas | `backend/app/schemas/` | Contratos Pydantic: o que entra e sai da API |
+| Models | `backend/app/models/` | Tabelas SQLAlchemy: `usuarios` 1 → N `roteiros` |
+| Repositório | `backend/app/services/roteiro_repository.py` | Consultas, sempre filtradas pelo dono |
+| Migrations | `backend/migrations/` | Histórico do esquema (Alembic) |
+
+Só contas Google são gravadas; visitantes ficam em memória. Sem `DATABASE_URL` (ou `POSTGRES_URL`)
+a API volta a usar `static/data/viagens.json`. As sessões de login ficam na memória do processo:
+use uma réplica só, e um reinício pede novo login.
+
+## Deploy (Guara Cloud)
+
+1. **PostgreSQL**: no projeto, *New Service → Service Catalog → PostgreSQL*.
+2. **Aplicação**: novo serviço Web, método *GitHub (Dockerfile)*, raiz `/`, porta `8000`, 1 réplica.
+3. **Variáveis**: `DATABASE_URL` com a URL de conexão do banco, `PORT=8000`, `GOOGLE_CLIENT_ID`,
+   `GEMINI_API_KEY` e `SUPPORT_API_KEY`.
+4. **Login Google**: no Google Cloud Console, inclua o domínio `https://` do deploy nas origens
+   JavaScript autorizadas do Client ID. Sem isso só o modo visitante funciona.
+5. Confira `/readyz`: deve mostrar `"banco": "conectado"`.
+
 ## Segurança
 
 - Métricas, telemetria e DLQ só respondem com `X-Support-Key` (403 sem ela). A chave nunca vai
@@ -126,7 +160,7 @@ No canal `whatsapp`, `destinatario` chega só com dígitos e DDI (`5586999990000
 ## Testes
 
 ```bash
-cd backend && .venv/bin/pytest -q        # 254 testes
+cd backend && .venv/bin/pytest -q        # 274 testes (7 exigem TEST_DATABASE_URL, ver tests/test_banco.py)
 cd frontend && npm test && npm run lint  # 26 testes
 ```
 

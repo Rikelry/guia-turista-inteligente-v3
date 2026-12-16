@@ -20,6 +20,7 @@ Observabilidade:
     - Mantém a referência monotônica de inicialização do processo.
 """
 
+import asyncio
 import logging
 import time
 import uuid
@@ -30,8 +31,12 @@ from datetime import timedelta
 import httpx
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.core.config import obter_settings
+from app.core.database import banco_configurado, fechar_conexoes, verificar_conexao
 from app.core.logging_config import configurar_logging, request_id_atual
 from app.core.metricas import metricas
 from app.routers import auth, chat, roteiros, support, telemetria
@@ -60,6 +65,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await app.state.http_client.aclose()
+        fechar_conexoes()
 
 
 def criar_app() -> FastAPI:
@@ -107,6 +113,14 @@ def criar_app() -> FastAPI:
         resposta.headers[HEADER_REQUEST_ID] = request_id
         return resposta
 
+    @app.exception_handler(OperationalError)
+    async def banco_indisponivel(_request: Request, erro: OperationalError) -> JSONResponse:
+        logger.error("Banco de dados indisponível: %s", erro.orig)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Banco de dados indisponível no momento. Tente de novo."},
+        )
+
     app.include_router(auth.router)
     app.include_router(roteiros.router)
     app.include_router(chat.router)
@@ -122,15 +136,28 @@ def criar_app() -> FastAPI:
     async def readyz(request: Request, response: Response) -> dict[str, object]:
         cliente: httpx.AsyncClient | None = getattr(request.app.state, "http_client", None)
         pronto = cliente is not None and not cliente.is_closed
+        banco = "nao_configurado"
+        if banco_configurado():
+            try:
+                await asyncio.to_thread(verificar_conexao)
+                banco = "conectado"
+            except SQLAlchemyError:
+                banco = "indisponivel"
+                pronto = False
         if not pronto:
             response.status_code = 503
         sessoes = await request.app.state.sessoes.contar() if pronto else {}
         return {
             "status": "pronto" if pronto else "indisponivel",
+            "banco": banco,
             "google_login": bool(config.google_client_id),
             "gemini": bool(config.gemini_api_key),
             "sessoes_ativas": sessoes,
         }
+
+    # Por último, para não encobrir as rotas da API. No desenvolvimento a SPA roda no Vite.
+    if config.spa_dir.is_dir():
+        app.mount("/", StaticFiles(directory=config.spa_dir, html=True), name="spa")
 
     return app
 

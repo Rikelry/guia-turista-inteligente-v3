@@ -36,7 +36,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -89,6 +89,15 @@ class Settings(BaseSettings):
     breaker_limite_falhas: int = Field(default=3, ge=1, le=20)
     breaker_tempo_reset_segundos: float = Field(default=30.0, gt=0, le=600)
 
+    # PostgreSQL. Vazio = modo local sem banco, gravando em viagens_arquivo.
+    # A Guara Cloud pode injetar o banco do catálogo como POSTGRES_URL.
+    database_url: str = Field(
+        default="", validation_alias=AliasChoices("DATABASE_URL", "POSTGRES_URL")
+    )
+
+    # SPA compilada, servida pela própria API no deploy (pasta criada pelo Dockerfile).
+    spa_dir: Path = BASE_DIR / "static" / "spa"
+
     # Persistência das viagens de usuários Google (visitantes ficam só em memória)
     viagens_arquivo: Path = DATA_DIR / "viagens.json"
 
@@ -102,6 +111,16 @@ class Settings(BaseSettings):
         """Aceita a lista em texto separado por vírgulas, como vem do .env."""
         if isinstance(valor, str):
             return [origem.strip().rstrip("/") for origem in valor.split(",") if origem.strip()]
+        return valor
+
+    @field_validator("database_url")
+    @classmethod
+    def normalizar_database_url(cls, valor: str) -> str:
+        """Provedores entregam postgres:// ou postgresql://; o SQLAlchemy precisa do driver."""
+        valor = valor.strip()
+        for prefixo in ("postgres://", "postgresql://"):
+            if valor.startswith(prefixo):
+                return "postgresql+psycopg://" + valor.removeprefix(prefixo)
         return valor
 
     @field_validator(

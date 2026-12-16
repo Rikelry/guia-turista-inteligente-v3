@@ -186,6 +186,9 @@ def ambiente_isolado(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterato
         "N8N_TIMEOUT_SEGUNDOS",
         "SUPPORT_API_KEY",
         "DLQ_ARQUIVO",
+        "DATABASE_URL",
+        "POSTGRES_URL",
+        "SPA_DIR",
     ):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("GOOGLE_CLIENT_ID", CLIENT_ID_TESTE)

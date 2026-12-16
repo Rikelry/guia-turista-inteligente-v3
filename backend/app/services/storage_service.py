@@ -1,9 +1,10 @@
-"""Persistência atômica thread-safe e isolamento por usuário em arquivo JSON.
+"""Persistência das viagens com isolamento por usuário.
 
-- Usuários Google: viagens gravadas em static/data/viagens.json, agrupadas pelo user_id.
+- Usuários Google: PostgreSQL quando DATABASE_URL está definida (roteiro_repository); sem ela,
+  static/data/viagens.json, para rodar localmente sem banco.
 - Visitantes: viagens só em memória (somem com a sessão), como no monólito v1.
 
-A gravação é atômica: escreve num arquivo temporário e troca com os.replace(), então uma queda
+A gravação do JSON é atômica: escreve num arquivo temporário e troca com os.replace(), então uma queda
 no meio da escrita nunca deixa o JSON corrompido. O disco roda em asyncio.to_thread() para não
 travar o event loop.
 """
@@ -19,6 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from app.core.config import obter_settings
+from app.core.database import banco_configurado
+from app.schemas.auth import UsuarioPerfil
+from app.services import roteiro_repository
 
 MAX_VIAGENS_POR_USUARIO = 50
 
@@ -84,6 +88,8 @@ def _gravar(dados: dict[str, Any]) -> None:
 def _listar(user_id: str, persistente: bool) -> list[dict[str, Any]]:
     if not persistente:
         return deepcopy(_memoria_visitantes.get(user_id, []))
+    if banco_configurado():
+        return roteiro_repository.listar(user_id)
     with _lock_arquivo:
         return _ler()["usuarios"].get(user_id, {}).get("viagens", [])
 
@@ -93,6 +99,9 @@ def _salvar(user_id: str, roteiro: dict[str, Any], persistente: bool) -> None:
         lista = _memoria_visitantes.setdefault(user_id, [])
         lista.insert(0, deepcopy(roteiro))
         del lista[MAX_VIAGENS_POR_USUARIO:]
+        return
+    if banco_configurado():
+        roteiro_repository.salvar(user_id, roteiro, MAX_VIAGENS_POR_USUARIO)
         return
     with _lock_arquivo:
         dados = _ler()
@@ -112,6 +121,8 @@ def _atualizar(
                 alterar(roteiro)
                 return deepcopy(roteiro)
         return None
+    if banco_configurado():
+        return roteiro_repository.atualizar(user_id, roteiro_id, alterar)
     with _lock_arquivo:
         dados = _ler()
         for roteiro in dados["usuarios"].get(user_id, {}).get("viagens", []):
@@ -128,6 +139,8 @@ def _remover(user_id: str, roteiro_id: str, persistente: bool) -> bool:
         antes = len(lista)
         lista[:] = [r for r in lista if r.get("id") != roteiro_id]
         return len(lista) < antes
+    if banco_configurado():
+        return roteiro_repository.remover(user_id, roteiro_id)
     with _lock_arquivo:
         dados = _ler()
         viagens = dados["usuarios"].get(user_id, {}).get("viagens", [])
@@ -140,14 +153,23 @@ def _remover(user_id: str, roteiro_id: str, persistente: bool) -> bool:
 
 
 def _contar() -> int:
-    with _lock_arquivo:
-        total = _ler()["total_roteiros"]
+    if banco_configurado():
+        total = roteiro_repository.contar()
+    else:
+        with _lock_arquivo:
+            total = _ler()["total_roteiros"]
     return total + sum(len(v) for v in _memoria_visitantes.values())
 
 
 # ---------------------------------------------------------------------------
 # API assíncrona usada pelos routers
 # ---------------------------------------------------------------------------
+
+
+async def registrar_usuario(perfil: UsuarioPerfil) -> None:
+    """Grava a conta Google no banco. Sem banco não há o que gravar."""
+    if banco_configurado():
+        await asyncio.to_thread(roteiro_repository.registrar_usuario, perfil)
 
 
 async def listar_viagens(user_id: str, persistente: bool) -> list[dict[str, Any]]:

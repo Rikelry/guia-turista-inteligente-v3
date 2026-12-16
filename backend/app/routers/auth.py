@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from app.core.dependencies import Config, HttpClient, Sessoes, UsuarioAtivo
 from app.schemas.auth import LoginResponse, LogoutRequest, TokenGoogleRequest, UsuarioPerfil
-from app.services.storage_service import descartar_visitante
+from app.services.storage_service import descartar_visitante, registrar_usuario
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +75,7 @@ async def login_google(
         email=dados.get("email"),
         foto=foto if foto and foto.startswith("https://") else None,
     )
+    await registrar_usuario(perfil)
     await sessoes.registrar(perfil)
     logger.info("Login Google: %s…", perfil.user_id[:4])
     return LoginResponse(usuario=perfil)
